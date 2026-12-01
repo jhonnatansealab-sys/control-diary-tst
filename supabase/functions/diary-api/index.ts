@@ -245,6 +245,57 @@ const REPORT_MIME_TYPES = [
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ];
 
+const REPORT_BUCKET = "diary-reports";
+const REPORT_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "application/pdf": ".pdf",
+  "application/msword": ".doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+};
+
+function slugify(value: string) {
+  return value
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+// Readable storage name: first_last_dd-mm-yyyy_<record id>.<ext>. The record id keeps it unique.
+function buildReportPath(
+  recordId: string,
+  technician: string,
+  workDate: string | null | undefined,
+  fileName: string,
+  mimeType: string,
+) {
+  const parts = slugify(technician).split("_").filter(Boolean);
+  const who = parts.length > 1 ? `${parts[0]}_${parts[parts.length - 1]}` : parts[0] || "tst";
+  const [year, month, day] = (workDate ?? "").split("-");
+  const when = year && month && day ? `${day}-${month}-${year}` : "sem-data";
+  const originalExtension = /\.[A-Za-z0-9]{1,5}$/.exec(fileName)?.[0]?.toLowerCase();
+  const extension = REPORT_EXTENSIONS[mimeType] ?? originalExtension ?? "";
+  return `${who}_${when}_${slugify(recordId)}${extension}`;
+}
+
+function dataUrlToBytes(dataUrl: string) {
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function bytesToDataUrl(bytes: Uint8Array, mimeType: string) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return `data:${mimeType};base64,${btoa(binary)}`;
+}
+
 function validateReportFile(fileName: unknown, mimeType: unknown, dataUrl: unknown) {
   if (typeof fileName !== "string" || !fileName.trim() || fileName.length > 200) return "Nome do arquivo invalido.";
   if (typeof mimeType !== "string" || !REPORT_MIME_TYPES.includes(mimeType)) {
@@ -274,18 +325,51 @@ async function saveDiaryReport(
     uploadedAt: new Date().toISOString(),
     uploadedBy,
   };
+  const { data: record, error: recordError } = await supabase
+    .from("app_diary_records")
+    .select("work_date")
+    .eq("id", recordId)
+    .maybeSingle();
+  if (recordError) throw recordError;
+  const { data: previous, error: previousError } = await supabase
+    .from("app_diary_reports")
+    .select("storage_path")
+    .eq("record_id", recordId)
+    .maybeSingle();
+  if (previousError) throw previousError;
+
+  const storagePath = buildReportPath(recordId, technician, record?.work_date, meta.fileName, meta.mimeType);
+  const { error: uploadError } = await supabase.storage
+    .from(REPORT_BUCKET)
+    .upload(storagePath, dataUrlToBytes(report.dataUrl), { contentType: meta.mimeType, upsert: true });
+  if (uploadError) throw uploadError;
+
   const { error } = await supabase.from("app_diary_reports").upsert({
     record_id: recordId,
     technician,
     file_name: meta.fileName,
     mime_type: meta.mimeType,
     size: meta.size,
-    data: report.dataUrl,
+    data: null,
+    storage_path: storagePath,
     uploaded_at: meta.uploadedAt,
     uploaded_by: meta.uploadedBy,
   });
-  if (error) throw error;
+  if (error) {
+    await supabase.storage.from(REPORT_BUCKET).remove([storagePath]);
+    throw error;
+  }
+  if (previous?.storage_path && previous.storage_path !== storagePath) {
+    await supabase.storage.from(REPORT_BUCKET).remove([previous.storage_path]);
+  }
   return meta;
+}
+
+async function readDiaryReportData(row: { data: string | null; storage_path: string | null; mime_type: string }) {
+  if (!row.storage_path) return row.data ?? "";
+  const { data, error } = await supabase.storage.from(REPORT_BUCKET).download(row.storage_path);
+  if (error || !data) throw error ?? new Error("Arquivo do relatorio nao encontrado.");
+  return bytesToDataUrl(new Uint8Array(await data.arrayBuffer()), row.mime_type);
 }
 
 interface ReceiptInput {
@@ -695,7 +779,7 @@ Deno.serve(async (request) => {
       if (!recordId) return json({ error: "Registro nao informado." }, 400);
       const { data, error } = await supabase
         .from("app_diary_reports")
-        .select("technician,file_name,mime_type,size,uploaded_at,uploaded_by,data")
+        .select("technician,file_name,mime_type,size,uploaded_at,uploaded_by,data,storage_path")
         .eq("record_id", recordId)
         .maybeSingle();
       if (error) throw error;
@@ -703,6 +787,7 @@ Deno.serve(async (request) => {
       if (session.role === "colaborador" && data.technician !== session.name) {
         return json({ error: "Acesso nao autorizado." }, 403);
       }
+      const dataUrl = await readDiaryReportData(data);
       return json({
         report: {
           fileName: data.file_name,
@@ -710,7 +795,7 @@ Deno.serve(async (request) => {
           size: data.size,
           uploadedAt: data.uploaded_at,
           uploadedBy: data.uploaded_by,
-          dataUrl: data.data,
+          dataUrl,
         },
       });
     }
@@ -905,6 +990,11 @@ Deno.serve(async (request) => {
       await requireSession(request, ["admin", "supervisor"]);
       const id = url.searchParams.get("id");
       if (!id) return json({ error: "Identificador do registro nao informado." }, 400);
+      const { data: storedReport } = await supabase
+        .from("app_diary_reports")
+        .select("storage_path")
+        .eq("record_id", id)
+        .maybeSingle();
       const { data, error } = await supabase
         .from("app_diary_records")
         .delete()
@@ -913,6 +1003,9 @@ Deno.serve(async (request) => {
         .maybeSingle();
       if (error) throw error;
       if (!data) return json({ error: "Registro nao encontrado." }, 404);
+      if (storedReport?.storage_path) {
+        await supabase.storage.from(REPORT_BUCKET).remove([storedReport.storage_path]);
+      }
       return json({ ok: true, id });
     }
 
