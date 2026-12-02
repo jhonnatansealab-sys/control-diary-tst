@@ -25,7 +25,18 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { SearchableSelect } from "../components/SearchableSelect";
-import { normalizePhone, phonePattern } from "../lib/phone";
+import { normalizePhone } from "../lib/phone";
+import {
+  cloneDraft,
+  emptyContact,
+  formatDateTime,
+  normalizeText,
+  statusClass,
+  buildScheduleToSave,
+  validateDraft,
+  type ScheduleDraft,
+} from "../lib/scheduleHelpers";
+
 import type {
   AuthUser,
   ScheduleContact,
@@ -49,7 +60,6 @@ interface ScheduleProps {
   onStatusChange: (id: string, status: ScheduleStatus, observation: string) => Promise<boolean>;
 }
 
-type ScheduleDraft = Omit<ScheduleRecord, "id" | "createdAt" | "createdBy">;
 type ScheduleFilters = {
   status: ScheduleStatus | "Todos";
   vessel: string;
@@ -94,17 +104,6 @@ function compareRecords(a: ScheduleRecord, b: ScheduleRecord, key: SortKey) {
 }
 const serviceTypes: ScheduleServiceType[] = ["Operacional", "DOC&CON", "Base"];
 
-function createClientId(prefix: string) {
-  const random = typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID().slice(0, 8)
-    : `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  return `${prefix}-${random}`;
-}
-
-function emptyContact(prefix: string): ScheduleContact {
-  return { id: createClientId(prefix), name: "", contact: "", inTraining: false };
-}
-
 function defaultProgram(shift: "Diurno" | "Noturno"): ScheduleProgramTurn {
   return {
     shift,
@@ -128,61 +127,11 @@ function emptyDraft(_vessels: string[], regions: ServiceRegion[]): ScheduleDraft
   };
 }
 
-function toDateTimeLocalInput(value: string) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const offsetDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return offsetDate.toISOString().slice(0, 16);
-}
 
-function cloneDraft(record: ScheduleRecord): ScheduleDraft {
-  return {
-    vessel: record.vessel,
-    scheduledAt: toDateTimeLocalInput(record.scheduledAt),
-    osNumber: record.osNumber,
-    serviceType: record.serviceType,
-    status: record.status,
-    region: record.region,
-    post: record.post,
-    dayTsts: record.dayTsts.map((item) => ({ ...item })),
-    nightTsts: record.nightTsts.map((item) => ({ ...item })),
-    cboSupports: record.cboSupports.map((item) => ({ ...item })),
-    programs: record.programs.map((item) => ({ ...item })),
-  };
-}
 
-function formatDateTime(value: string) {
-  if (!value) return "";
-  return new Intl.DateTimeFormat("pt-BR", {
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
 
-function normalizeText(value: string) {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-}
 
-function statusClass(status: ScheduleStatus) {
-  return `schedule-status-${normalizeText(status).replace(/\s+/g, "-")}`;
-}
 
-function scheduleSnapshot(record: ScheduleRecord) {
-  return {
-    vessel: record.vessel,
-    scheduledAt: record.scheduledAt,
-    osNumber: record.osNumber,
-    serviceType: record.serviceType,
-    status: record.status,
-    region: record.region,
-    post: record.post,
-    dayTsts: record.dayTsts.map((item) => ({ ...item })),
-    nightTsts: record.nightTsts.map((item) => ({ ...item })),
-    cboSupports: record.cboSupports.map((item) => ({ ...item })),
-    programs: record.programs.map((item) => ({ ...item })),
-  };
-}
 
 const SHIFT_DEFAULT_TIME: Record<"Diurno" | "Noturno", string> = { Diurno: "07:00", Noturno: "19:00" };
 
@@ -235,90 +184,14 @@ function buildScheduleText(records: ScheduleRecord[]) {
   return `${sections.join("\n\n\n")}\n`;
 }
 
-function listNames(list: ScheduleContact[]) {
-  return list.map((person) => person.name).filter(Boolean).join(", ") || "nenhum";
-}
 
-function peopleSignature(list: ScheduleContact[]) {
-  return list.map((person) => `${person.name}|${person.contact}`).sort().join(";");
-}
 
-function programsSignature(list: ScheduleProgramTurn[]) {
-  return list.map((program) => `${program.shift}|${program.timeRange}`).sort().join(";");
-}
 
-function summarizePeopleChange(label: string, before: ScheduleContact[], after: ScheduleContact[]) {
-  if (peopleSignature(before) === peopleSignature(after)) return "";
-  return `${label}: antes ${listNames(before)}; depois ${listNames(after)}.`;
-}
 
-function summarizeScheduleChanges(before: ScheduleRecord, after: ScheduleRecord) {
-  const changes = [
-    before.osNumber !== after.osNumber ? `OS alterada de ${before.osNumber} para ${after.osNumber}.` : "",
-    before.vessel !== after.vessel ? `Embarcação alterada de ${before.vessel} para ${after.vessel}.` : "",
-    before.scheduledAt !== after.scheduledAt ? `Data alterada de ${formatDateTime(before.scheduledAt)} para ${formatDateTime(after.scheduledAt)}.` : "",
-    before.serviceType !== after.serviceType ? `Tipo alterado de ${before.serviceType} para ${after.serviceType}.` : "",
-    before.status !== after.status ? `Status alterado de ${before.status} para ${after.status}.` : "",
-    before.region !== after.region ? `Região alterada de ${before.region} para ${after.region}.` : "",
-    before.post !== after.post ? `Posto alterado de ${before.post} para ${after.post}.` : "",
-    summarizePeopleChange("TSTs diurnos", before.dayTsts, after.dayTsts),
-    summarizePeopleChange("TSTs noturnos", before.nightTsts, after.nightTsts),
-    summarizePeopleChange("Suporte CBO", before.cboSupports, after.cboSupports),
-    programsSignature(before.programs) !== programsSignature(after.programs) ? "Programação de atendimento alterada." : "",
-  ].filter(Boolean);
-  return changes.join(" ") || "Registro salvo sem diferença detectável nos campos principais.";
-}
 
-function createScheduleLog(
-  type: ScheduleChangeLog["type"],
-  summary: string,
-  observation: string,
-  changedBy: string,
-  after: ScheduleRecord,
-  before?: ScheduleRecord,
-): ScheduleChangeLog {
-  return {
-    id: `LOG-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
-    type,
-    summary,
-    observation: observation.trim(),
-    changedAt: new Date().toISOString(),
-    changedBy,
-    before: before ? scheduleSnapshot(before) : undefined,
-    after: scheduleSnapshot(after),
-  };
-}
 
-function validContacts(list: ScheduleContact[]) {
-  return list
-    .map((contact) => ({ ...contact, name: contact.name.trim(), contact: contact.contact.trim() }))
-    .filter((contact) => contact.name || contact.contact);
-}
 
-function validateDraft(draft: ScheduleDraft) {
-  const dayTsts = validContacts(draft.dayTsts);
-  const nightTsts = validContacts(draft.nightTsts);
-  const cboSupports = validContacts(draft.cboSupports);
-  const programs = draft.programs.filter((program) => program.timeRange.trim());
 
-  if (!draft.vessel || !draft.scheduledAt || !draft.osNumber.trim() || !draft.region || !draft.post || !programs.length) {
-    return "Preencha embarcação, data/hora, número da OS, região, posto de atendimento e programação de atendimento.";
-  }
-  if (!dayTsts.length && !nightTsts.length) {
-    return "Informe pelo menos um TST diurno ou noturno.";
-  }
-  const invalidTst = [...dayTsts, ...nightTsts]
-    .find((contact) => !contact.name || (contact.contact && !phonePattern.test(contact.contact)));
-  if (invalidTst) {
-    return "Os TSTs precisam de nome completo. Se informar contato, use o formato (21) 99999-9999.";
-  }
-  const invalidContact = cboSupports
-    .find((contact) => !contact.name || !phonePattern.test(contact.contact));
-  if (invalidContact) {
-    return "O suporte da CBO precisa de nome completo e contato no formato (21) 99999-9999.";
-  }
-  return "";
-}
 
 export function Schedule({ user, settings, records, onCreate, onUpdate, onArchive, onDelete, onStatusChange }: ScheduleProps) {
   const canManage = user.role === "admin" || user.role === "supervisor";
@@ -419,46 +292,8 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
       return;
     }
 
-    const nextDraft = {
-      ...draft,
-      dayTsts: validContacts(draft.dayTsts),
-      nightTsts: validContacts(draft.nightTsts),
-      cboSupports: validContacts(draft.cboSupports),
-      programs: draft.programs.filter((program) => program.timeRange.trim()),
-      osNumber: draft.osNumber.trim(),
-    };
     setSaving(true);
-    let recordToSave: ScheduleRecord;
-    if (editingRecord) {
-      recordToSave = { ...editingRecord, ...nextDraft };
-      recordToSave = {
-        ...recordToSave,
-        changeHistory: [
-          ...(editingRecord.changeHistory ?? []),
-          createScheduleLog(
-            "Edição",
-            summarizeScheduleChanges(editingRecord, recordToSave),
-            editObservation,
-            user.name,
-            recordToSave,
-            editingRecord,
-          ),
-        ],
-      };
-    } else {
-      recordToSave = {
-        id: `AGD-${Date.now()}`,
-        ...nextDraft,
-        createdAt: new Date().toISOString(),
-        createdBy: user.name,
-      };
-      recordToSave = {
-        ...recordToSave,
-        changeHistory: [
-          createScheduleLog("Criação", "Atendimento criado.", "Registro inicial do atendimento.", user.name, recordToSave),
-        ],
-      };
-    }
+    const recordToSave = buildScheduleToSave(editingRecord, draft, editObservation, user.name);
     const saved = editingRecord ? await onUpdate(recordToSave) : await onCreate(recordToSave);
     setSaving(false);
     if (!saved) {
@@ -869,11 +704,11 @@ function ScheduleHistory({ history }: { history: ScheduleChangeLog[] }) {
   );
 }
 
-function DetailItem({ icon: Icon, label, value }: { icon: typeof Ship; label: string; value: string }) {
+export function DetailItem({ icon: Icon, label, value }: { icon: typeof Ship; label: string; value: string }) {
   return <div className="schedule-detail-item"><Icon size={15} /><span>{label}</span><strong>{value || "Não informado"}</strong></div>;
 }
 
-function PeopleBlock({ title, people, tone }: { title: string; people: ScheduleContact[]; tone: "day" | "night" | "support" }) {
+export function PeopleBlock({ title, people, tone }: { title: string; people: ScheduleContact[]; tone: "day" | "night" | "support" }) {
   return (
     <section className={`schedule-people-block ${tone}`}>
       <h3>{title}</h3>
@@ -890,7 +725,7 @@ function PeopleBlock({ title, people, tone }: { title: string; people: ScheduleC
   );
 }
 
-function ScheduleFormModal({
+export function ScheduleFormModal({
   draft,
   settings,
   error,

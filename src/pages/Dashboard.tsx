@@ -5,28 +5,35 @@ import {
   Clock3,
   FilePenLine,
   Plus,
+  Trophy,
 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { StatusBadge } from "../components/StatusBadge";
-import type { AuthUser, DiaryRecord, EditRequest } from "../types";
+import { SearchableSelect } from "../components/SearchableSelect";
+import type { AuthUser, DiaryRecord, EditRequest, SystemSettings } from "../types";
 
 interface DashboardProps {
   user: AuthUser;
   records: DiaryRecord[];
   requests: EditRequest[];
+  settings: SystemSettings;
 }
 
-function dateParts(date: string) {
-  const parsed = new Date(`${date}T12:00:00`);
-  return {
-    day: new Intl.DateTimeFormat("pt-BR", { day: "2-digit" }).format(parsed),
-    month: new Intl.DateTimeFormat("pt-BR", { month: "short" })
-      .format(parsed)
-      .replace(".", ""),
-  };
+function normalizeText(value: string) {
+  return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
-export function Dashboard({ user, records, requests }: DashboardProps) {
+interface RankingRow {
+  technician: string;
+  count: number;
+  position: number;
+}
+
+export function Dashboard({ user, records, requests, settings }: DashboardProps) {
+  const [nameFilter, setNameFilter] = useState("");
+  const [vesselFilter, setVesselFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
     .toISOString()
@@ -48,6 +55,40 @@ export function Dashboard({ user, records, requests }: DashboardProps) {
   const pending = visibleRequests.filter((request) => request.status === "Pendente").length;
   const doubles = visibleRecords.filter((record) => record.turns.length === 2).length;
   const firstName = user.name.split(" ")[0];
+
+  // Each diary counts as one attendance. With a vessel filter, only diaries that list that vessel count.
+  const { ranking, total } = useMemo(() => {
+    const nameTerm = normalizeText(nameFilter.trim());
+    const vesselTerm = normalizeText(vesselFilter.trim());
+    const counts = new Map<string, number>();
+    let attendances = 0;
+    visibleRecords.forEach((record) => {
+      if (from && record.date < from) return;
+      if (to && record.date > to) return;
+      if (nameTerm && !normalizeText(record.technician).includes(nameTerm)) return;
+      if (
+        vesselTerm &&
+        !record.turns.some((turn) => turn.vessels.some((vessel) => normalizeText(vessel).includes(vesselTerm)))
+      ) return;
+      counts.set(record.technician, (counts.get(record.technician) ?? 0) + 1);
+      attendances += 1;
+    });
+    const sorted = [...counts.entries()].sort(
+      ([nameA, countA], [nameB, countB]) => countB - countA || nameA.localeCompare(nameB, "pt-BR"),
+    );
+    const rows: RankingRow[] = sorted.map(([technician, count], index) => ({
+      technician,
+      count,
+      position: index > 0 && sorted[index - 1][1] === count ? 0 : index + 1,
+    }));
+    // Tied TSTs share the position of the first one in the tie.
+    rows.forEach((row, index) => {
+      if (row.position === 0) row.position = rows[index - 1].position;
+    });
+    return { ranking: rows, total: attendances };
+  }, [visibleRecords, nameFilter, vesselFilter, from, to]);
+  const topCount = ranking[0]?.count ?? 0;
+  const hasFilters = !!(nameFilter || vesselFilter || from || to);
 
   return (
     <>
@@ -93,32 +134,72 @@ export function Dashboard({ user, records, requests }: DashboardProps) {
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>Registros recentes</h2>
-            <p>Ultimas jornadas informadas no sistema</p>
+            <h2>Ranking de atendimentos</h2>
+            <p>
+              {total} {total === 1 ? "atendimento" : "atendimentos"} · {ranking.length} {ranking.length === 1 ? "TST" : "TSTs"}
+              {hasFilters ? " (com filtros)" : ""}
+            </p>
           </div>
-          <Link to="/registros" className="text-link">Ver todos <ArrowRight size={16} /></Link>
+          <Link to="/registros" className="text-link">Ver registros <ArrowRight size={16} /></Link>
         </div>
-        <div className="record-list">
-          {visibleRecords.slice(0, 5).map((record) => (
-            <article className="record-row" key={record.id}>
-              <div className="date-block">
-                <strong>{dateParts(record.date).day}</strong>
-                <span>{dateParts(record.date).month}</span>
+        <div className="ranking-filters">
+          <label className="field">
+            <span>TST</span>
+            <SearchableSelect
+              value={nameFilter}
+              onChange={setNameFilter}
+              options={settings.technicians}
+              placeholder="Todos os TSTs"
+              allowCustom
+            />
+          </label>
+          <label className="field">
+            <span>Embarcação</span>
+            <SearchableSelect
+              value={vesselFilter}
+              onChange={setVesselFilter}
+              options={settings.vessels}
+              placeholder="Todas as embarcações"
+              allowCustom
+            />
+          </label>
+          <label className="field">
+            <span>De</span>
+            <input type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>Até</span>
+            <input type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            className="button button-secondary ranking-clear"
+            disabled={!hasFilters}
+            onClick={() => {
+              setNameFilter("");
+              setVesselFilter("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            Limpar filtros
+          </button>
+        </div>
+        <div className="ranking-list">
+          {ranking.map((row) => (
+            <div className={`ranking-row ${row.position <= 3 ? `ranking-top-${row.position}` : ""}`} key={row.technician}>
+              <span className="ranking-position">
+                {row.position <= 3 ? <Trophy size={14} /> : null}
+                {row.position}º
+              </span>
+              <strong className="ranking-name">{row.technician}</strong>
+              <div className="ranking-bar" aria-hidden="true">
+                <span style={{ width: `${topCount ? (row.count / topCount) * 100 : 0}%` }} />
               </div>
-              <div className="record-main">
-                <strong>{record.technician}</strong>
-                <span>
-                  {record.turns.map((turn) => `${turn.shift} · ${turn.activity}`).join(" + ")}
-                </span>
-              </div>
-              <div className="vessel-tags">
-                {record.turns.flatMap((turn) => turn.vessels).map((vessel) => (
-                  <span key={`${record.id}-${vessel}`}>{vessel}</span>
-                ))}
-              </div>
-              <StatusBadge status={record.status} />
-            </article>
+              <span className="ranking-count">{row.count} {row.count === 1 ? "vez" : "vezes"}</span>
+            </div>
           ))}
+          {!ranking.length && <div className="schedule-empty">Nenhum atendimento encontrado para estes filtros.</div>}
         </div>
       </section>
     </>

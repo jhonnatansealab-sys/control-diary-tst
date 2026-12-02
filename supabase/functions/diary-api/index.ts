@@ -422,11 +422,24 @@ function isValidScheduleRecord(record: ScheduleInput | null | undefined) {
   ) {
     return false;
   }
-  const hasTst = !!record.dayTsts?.length || !!record.nightTsts?.length;
-  return hasTst &&
-    isValidTstList(record.dayTsts ?? []) &&
+  // TSTs can be defined later, so an atendimento may be saved without any.
+  return isValidTstList(record.dayTsts ?? []) &&
     isValidTstList(record.nightTsts ?? []) &&
     isValidContactList(record.cboSupports ?? []);
+}
+
+// TSTs may see the scheduled calendar, but not phone numbers or the change history.
+function sanitizeScheduleForTst(payload: Record<string, unknown>) {
+  const withoutPhones = (list: unknown) =>
+    Array.isArray(list) ? list.map((person) => ({ ...person, contact: "" })) : [];
+  const rest = { ...payload };
+  delete rest.changeHistory;
+  return {
+    ...rest,
+    dayTsts: withoutPhones(payload.dayTsts),
+    nightTsts: withoutPhones(payload.nightTsts),
+    cboSupports: withoutPhones(payload.cboSupports),
+  };
 }
 
 async function attachReportOrRollback(
@@ -597,9 +610,9 @@ Deno.serve(async (request) => {
           return report ? { ...record, report } : record;
         }),
         requests: (requests ?? []).map((item) => item.payload),
-        scheduleRecords: session.role === "colaborador"
-          ? []
-          : (scheduleRecords ?? []).map((item) => item.payload),
+        scheduleRecords: (scheduleRecords ?? []).map((item) =>
+          session.role === "colaborador" ? sanitizeScheduleForTst(item.payload) : item.payload
+        ),
         reimbursements: (reimbursements ?? []).map((item) => item.payload),
         settings: await getSettings(session.role === "admin"),
       });
