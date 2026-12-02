@@ -493,11 +493,6 @@ td small { margin-top: 3px; color: #93a1a8; font-size: 9px; }
 .horizontal-bars > div > div { height: 9px; overflow: hidden; border-radius: 99px; background: #edf1f3; }
 .horizontal-bars i { height: 100%; display: block; border-radius: inherit; background: linear-gradient(90deg, #5f5bce, #e35f61); }
 .horizontal-bars strong { color: #385361; font-size: 9px; text-align: right; }
-.ranking-list { display: grid; gap: 4px; }
-.ranking-list > div { min-height: 34px; display: grid; grid-template-columns: 25px 1fr 35px; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; background: #f8fafb; }
-.ranking-list b { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #3734b7; background: #ecebff; font-size: 8px; }
-.ranking-list span { overflow: hidden; color: #536b78; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.ranking-list strong { color: #26475a; font-size: 10px; text-align: right; }
 .bi-empty { min-height: 180px; display: grid; place-items: center; color: #8a9aa2; font-size: 10px; text-align: center; }
 
 .schedule-heading { align-items: flex-end; }
@@ -738,7 +733,7 @@ td small { margin-top: 3px; color: #93a1a8; font-size: 9px; }
 .ranking-filters .field input { min-height: 39px; }
 .ranking-clear { min-height: 39px; }
 .ranking-list { display: grid; padding: 8px 22px 14px; }
-.ranking-row { display: grid; grid-template-columns: 54px minmax(160px, 1.2fr) minmax(80px, 2fr) 84px; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid #edf1f3; }
+.ranking-row { width: 100%; text-align: left; font: inherit; background: none; border: 0; border-bottom: 1px solid #edf1f3; cursor: pointer; display: grid; grid-template-columns: 64px minmax(160px, 1.2fr) minmax(80px, 2fr) 150px; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid #edf1f3; }
 .ranking-row:last-child { border: 0; }
 .ranking-position { display: inline-flex; align-items: center; gap: 4px; color: #6a808c; font: 800 12px Manrope, sans-serif; }
 .ranking-top-1 .ranking-position { color: #b8860b; }
@@ -747,13 +742,20 @@ td small { margin-top: 3px; color: #93a1a8; font-size: 9px; }
 .ranking-name { color: #193d56; font-size: 12px; overflow-wrap: anywhere; }
 .ranking-bar { height: 8px; overflow: hidden; border-radius: 99px; background: #edf1f3; }
 .ranking-bar span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #6e6bdd, #3734b7); }
-.ranking-count { color: #3734b7; font-size: 11px; font-weight: 800; text-align: right; }
+.ranking-row:hover { background: #f4f6ff; }
+.ranking-count { color: #536b78; font-size: 13px; font-weight: 700; text-align: right; white-space: nowrap; }
+.ranking-count b { color: #3734b7; font-size: 22px; font-weight: 800; margin-right: 3px; }
+.ranking-name { font-size: 14px; }
+.ranking-modal { max-width: 460px; }
+.ranking-vessels { display: grid; gap: 6px; max-height: 50vh; overflow: auto; padding: 4px 0 12px; }
+.ranking-vessel { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 8px; background: #f8fafb; color: #26475a; font-size: 13px; }
+.ranking-vessel strong { color: #3734b7; font-size: 16px; }
 @media (max-width: 900px) {
   .ranking-filters { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 600px) {
   .ranking-filters { grid-template-columns: 1fr; padding: 12px 14px 4px; }
   .ranking-list { padding: 8px 14px 12px; }
-  .ranking-row { grid-template-columns: 46px 1fr 70px; }
+  .ranking-row { grid-template-columns: 46px 1fr 110px; }
   .ranking-bar { display: none; }
 }
