@@ -106,6 +106,7 @@ export interface ScheduleProgramTurn {
 export interface ScheduleChangeSnapshot {
   vessel: string;
   scheduledAt: string;
+  endDate?: string;
   osNumber: string;
   serviceType: ScheduleServiceType;
   status: ScheduleStatus;
@@ -132,6 +133,7 @@ export interface ScheduleRecord {
   id: string;
   vessel: string;
   scheduledAt: string;
+  endDate?: string;
   osNumber: string;
   serviceType: ScheduleServiceType;
   status: ScheduleStatus;

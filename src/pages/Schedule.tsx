@@ -30,7 +30,9 @@ import {
   cloneDraft,
   emptyContact,
   formatDateTime,
+  formatDay,
   normalizeText,
+  recordDays,
   statusClass,
   buildScheduleToSave,
   validateDraft,
@@ -115,6 +117,7 @@ function emptyDraft(_vessels: string[], regions: ServiceRegion[]): ScheduleDraft
   return {
     vessel: "",
     scheduledAt: "",
+    endDate: "",
     osNumber: "",
     serviceType: "Operacional",
     status: "Programado",
@@ -144,8 +147,7 @@ function buildScheduleText(records: ScheduleRecord[]) {
   const separator = "_".repeat(67);
   const byDate = new Map<string, ScheduleRecord[]>();
   records.forEach((record) => {
-    const day = record.scheduledAt.slice(0, 10);
-    byDate.set(day, [...(byDate.get(day) ?? []), record]);
+    recordDays(record).forEach((day) => byDate.set(day, [...(byDate.get(day) ?? []), record]));
   });
   const sections = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, dayRecords]) => {
     const [year, month, date] = day.split("-");
@@ -223,7 +225,7 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
       if (filters.status !== "Todos" && record.status !== filters.status) return false;
       if (filters.vessel !== "Todas" && record.vessel !== filters.vessel) return false;
       if (filters.serviceType !== "Todos" && record.serviceType !== filters.serviceType) return false;
-      if (filters.from && record.scheduledAt.slice(0, 10) < filters.from) return false;
+      if (filters.from && (record.endDate && record.endDate > record.scheduledAt.slice(0, 10) ? record.endDate : record.scheduledAt.slice(0, 10)) < filters.from) return false;
       if (filters.to && record.scheduledAt.slice(0, 10) > filters.to) return false;
       if (!term) return true;
       const searchable = normalizeText([
@@ -506,7 +508,7 @@ function ScheduleTableRow({
       <td className="schedule-table-os">{record.osNumber}</td>
       <td>{record.vessel}</td>
       <td>{record.region}{record.post ? ` - ${record.post}` : ""}</td>
-      <td>{formatDateTime(record.scheduledAt)}</td>
+      <td>{formatDateTime(record.scheduledAt)}{record.endDate && record.endDate > record.scheduledAt.slice(0, 10) ? ` até ${formatDay(record.endDate)}` : ""}</td>
       <td>{record.serviceType}</td>
       <td>{record.programs.map((program) => `${program.shift}: ${program.timeRange}`).join(" / ")}</td>
       <td>
@@ -562,7 +564,7 @@ function ScheduleDetailsModal({
         </div>
         <div className="schedule-detail-grid">
           <DetailItem icon={Ship} label="Embarcação" value={record.vessel} />
-          <DetailItem icon={CalendarClock} label="Data da solicitação" value={formatDateTime(record.scheduledAt)} />
+          <DetailItem icon={CalendarClock} label="Data da solicitação" value={`${formatDateTime(record.scheduledAt)}${record.endDate && record.endDate > record.scheduledAt.slice(0, 10) ? ` até ${formatDay(record.endDate)}` : ""}`} />
           <DetailItem icon={CheckCircle2} label="Tipo de atendimento" value={record.serviceType} />
           <DetailItem icon={MapPin} label="Região de atendimento" value={record.region} />
           <DetailItem icon={Anchor} label="Posto de atendimento" value={record.post} />
@@ -805,6 +807,7 @@ export function ScheduleFormModal({
               <SearchableSelect value={draft.vessel} onChange={(value) => patchDraft({ vessel: value })} options={settings.vessels} placeholder="Digite para buscar a embarcação" />
             </label>
             <label className="field"><span>Data e hora</span><input type="datetime-local" value={draft.scheduledAt} onChange={(event) => patchDraft({ scheduledAt: event.target.value })} /></label>
+            <label className="field"><span>Data final (opcional, atendimento de vários dias)</span><input type="date" value={draft.endDate ?? ""} min={draft.scheduledAt.slice(0, 10) || undefined} onChange={(event) => patchDraft({ endDate: event.target.value })} /></label>
             <label className="field"><span>Número da OS</span><input value={draft.osNumber} onChange={(event) => patchDraft({ osNumber: event.target.value })} placeholder="Código da empresa cliente" /></label>
             <label className="field"><span>Tipo de atendimento</span><select value={draft.serviceType} onChange={(event) => patchDraft({ serviceType: event.target.value as ScheduleServiceType })}>{serviceTypes.map((item) => <option key={item}>{item}</option>)}</select></label>
             <label className="field">

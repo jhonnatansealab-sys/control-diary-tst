@@ -151,6 +151,7 @@ interface ScheduleInput {
   id?: string;
   vessel?: string;
   scheduledAt?: string;
+  endDate?: string;
   osNumber?: string;
   serviceType?: string;
   status?: string;
@@ -166,6 +167,7 @@ function scheduleSnapshot(record: ScheduleInput) {
   return {
     vessel: record.vessel,
     scheduledAt: record.scheduledAt,
+    endDate: record.endDate,
     osNumber: record.osNumber,
     serviceType: record.serviceType,
     status: record.status,
@@ -420,6 +422,9 @@ function isValidScheduleRecord(record: ScheduleInput | null | undefined) {
       !["Diurno", "Noturno"].includes(program?.shift ?? "") || !program?.timeRange?.trim()
     )
   ) {
+    return false;
+  }
+  if (record.endDate !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(record.endDate) || record.endDate < record.scheduledAt.slice(0, 10))) {
     return false;
   }
   // TSTs can be defined later, so an atendimento may be saved without any.

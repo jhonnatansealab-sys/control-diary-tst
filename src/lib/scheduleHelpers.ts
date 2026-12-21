@@ -32,6 +32,7 @@ export function cloneDraft(record: ScheduleRecord): ScheduleDraft {
   return {
     vessel: record.vessel,
     scheduledAt: toDateTimeLocalInput(record.scheduledAt),
+    endDate: record.endDate ?? "",
     osNumber: record.osNumber,
     serviceType: record.serviceType,
     status: record.status,
@@ -52,6 +53,33 @@ export function formatDateTime(value: string) {
   }).format(new Date(value));
 }
 
+export function formatDay(day: string) {
+  const [year, month, date] = day.slice(0, 10).split("-");
+  return `${date}/${month}/${year}`;
+}
+
+// Every day an atendimento covers: from the start day to the optional end date (capped for safety).
+export function recordDays(record: { scheduledAt: string; endDate?: string }) {
+  const start = record.scheduledAt.slice(0, 10);
+  const end = record.endDate && record.endDate > start ? record.endDate : start;
+  const days: string[] = [];
+  const cursor = new Date(`${start}T12:00:00`);
+  while (days.length < 92) {
+    const day = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`;
+    if (day > end) break;
+    days.push(day);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return days;
+}
+
+export function formatPeriod(record: { scheduledAt: string; endDate?: string }) {
+  const start = record.scheduledAt.slice(0, 10);
+  return record.endDate && record.endDate > start
+    ? `${formatDay(start)} a ${formatDay(record.endDate)}`
+    : formatDay(start);
+}
+
 export function normalizeText(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
@@ -64,6 +92,7 @@ function scheduleSnapshot(record: ScheduleRecord) {
   return {
     vessel: record.vessel,
     scheduledAt: record.scheduledAt,
+    endDate: record.endDate,
     osNumber: record.osNumber,
     serviceType: record.serviceType,
     status: record.status,
@@ -98,6 +127,7 @@ function summarizeScheduleChanges(before: ScheduleRecord, after: ScheduleRecord)
     before.osNumber !== after.osNumber ? `OS alterada de ${before.osNumber} para ${after.osNumber}.` : "",
     before.vessel !== after.vessel ? `Embarcação alterada de ${before.vessel} para ${after.vessel}.` : "",
     before.scheduledAt !== after.scheduledAt ? `Data alterada de ${formatDateTime(before.scheduledAt)} para ${formatDateTime(after.scheduledAt)}.` : "",
+    (before.endDate ?? "") !== (after.endDate ?? "") ? `Data final alterada de ${before.endDate ? formatDay(before.endDate) : "sem data final"} para ${after.endDate ? formatDay(after.endDate) : "sem data final"}.` : "",
     before.serviceType !== after.serviceType ? `Tipo alterado de ${before.serviceType} para ${after.serviceType}.` : "",
     before.status !== after.status ? `Status alterado de ${before.status} para ${after.status}.` : "",
     before.region !== after.region ? `Região alterada de ${before.region} para ${after.region}.` : "",
@@ -150,6 +180,7 @@ export function buildScheduleToSave(
     cboSupports: validContacts(draft.cboSupports),
     programs: draft.programs.filter((program) => program.timeRange.trim()),
     osNumber: draft.osNumber.trim(),
+    endDate: draft.endDate || undefined,
   };
   if (editing) {
     const edited: ScheduleRecord = { ...editing, ...nextDraft };
@@ -183,6 +214,9 @@ export function validateDraft(draft: ScheduleDraft) {
 
   if (!draft.vessel || !draft.scheduledAt || !draft.osNumber.trim() || !draft.region || !draft.post || !programs.length) {
     return "Preencha embarcação, data/hora, número da OS, região, posto de atendimento e programação de atendimento.";
+  }
+  if (draft.endDate && draft.endDate < draft.scheduledAt.slice(0, 10)) {
+    return "A data final não pode ser anterior à data inicial do atendimento.";
   }
   const invalidTst = [...dayTsts, ...nightTsts]
     .find((contact) => !contact.name || (contact.contact && !phonePattern.test(contact.contact)));

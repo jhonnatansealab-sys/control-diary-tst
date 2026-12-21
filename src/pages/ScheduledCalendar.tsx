@@ -6,6 +6,8 @@ import {
   buildScheduleToSave,
   cloneDraft,
   formatDateTime,
+  formatPeriod,
+  recordDays,
   statusClass,
   validateDraft,
   type ScheduleDraft,
@@ -44,6 +46,15 @@ function timeOf(record: ScheduleRecord) {
   return record.scheduledAt.slice(11, 16);
 }
 
+function isMultiDay(record: ScheduleRecord) {
+  return !!record.endDate && record.endDate > record.scheduledAt.slice(0, 10);
+}
+
+// First day shows the start time; following days are marked as a continuation.
+function chipLabel(record: ScheduleRecord, day: string) {
+  return day === record.scheduledAt.slice(0, 10) ? `${timeOf(record)} ${record.vessel}` : `↳ ${record.vessel}`;
+}
+
 function hasNoTst(record: ScheduleRecord) {
   return record.status !== "Cancelado" && !record.dayTsts.length && !record.nightTsts.length;
 }
@@ -69,8 +80,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
     records
       .filter((record) => !record.archived)
       .forEach((record) => {
-        const day = record.scheduledAt.slice(0, 10);
-        map.set(day, [...(map.get(day) ?? []), record]);
+        recordDays(record).forEach((day) => map.set(day, [...(map.get(day) ?? []), record]));
       });
     map.forEach((list) => list.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)));
     return map;
@@ -208,9 +218,9 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
                   <span
                     key={record.id}
                     className={`sched-chip ${statusClass(record.status)} ${hasNoTst(record) ? "sched-chip-notst" : ""}`}
-                    title={`${record.vessel} · ${record.osNumber}${hasNoTst(record) ? " · sem TST" : ""}`}
+                    title={`${record.vessel} · ${record.osNumber}${isMultiDay(record) ? ` · ${formatPeriod(record)}` : ""}${hasNoTst(record) ? " · sem TST" : ""}`}
                   >
-                    {timeOf(record)} {record.vessel}
+                    {chipLabel(record, date)}
                   </span>
                 ))}
                 {items.length > MAX_CHIPS && <span className="sched-chip-more">+{items.length - MAX_CHIPS} mais</span>}
@@ -232,7 +242,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
                 <button type="button" key={record.id} className="sched-day-card" onClick={() => setSelectedRecord(record)}>
                   <div>
                     <strong>{record.vessel}</strong>
-                    <small>OS {record.osNumber} · {record.serviceType} · {timeOf(record)}</small>
+                    <small>OS {record.osNumber} · {record.serviceType} · {isMultiDay(record) ? formatPeriod(record) : timeOf(record)}</small>
                     <small>{record.region}{record.post ? ` - ${record.post}` : ""}</small>
                     <small>
                       {hasNoTst(record)
@@ -264,7 +274,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
             </div>
             <div className="schedule-detail-grid">
               <DetailItem icon={Ship} label="Embarcação" value={openRecord.vessel} />
-              <DetailItem icon={CalendarClock} label="Data da solicitação" value={formatDateTime(openRecord.scheduledAt)} />
+              <DetailItem icon={CalendarClock} label="Data da solicitação" value={`${formatDateTime(openRecord.scheduledAt)}${isMultiDay(openRecord) ? ` · período: ${formatPeriod(openRecord)}` : ""}`} />
               <DetailItem icon={CheckCircle2} label="Tipo de atendimento" value={openRecord.serviceType} />
               <DetailItem icon={MapPin} label="Região de atendimento" value={openRecord.region} />
               <DetailItem icon={Anchor} label="Posto de atendimento" value={openRecord.post} />
