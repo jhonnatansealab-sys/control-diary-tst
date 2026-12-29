@@ -28,7 +28,11 @@ import { SearchableSelect } from "../components/SearchableSelect";
 import { normalizePhone } from "../lib/phone";
 import {
   cloneDraft,
+  effectiveStatus,
   emptyContact,
+  emptyExpense,
+  expensesTotal,
+  formatMoney,
   formatDateTime,
   formatDay,
   normalizeText,
@@ -42,6 +46,7 @@ import {
 import type {
   AuthUser,
   ScheduleContact,
+  ScheduleExpense,
   ScheduleChangeLog,
   ScheduleProgramTurn,
   ScheduleRecord,
@@ -91,7 +96,7 @@ function compareText(a: string, b: string) {
 
 function compareRecords(a: ScheduleRecord, b: ScheduleRecord, key: SortKey) {
   switch (key) {
-    case "status": return statuses.indexOf(a.status) - statuses.indexOf(b.status);
+    case "status": return effectiveStatus(a).localeCompare(effectiveStatus(b), "pt-BR");
     case "osNumber": return compareText(a.osNumber, b.osNumber);
     case "vessel": return compareText(a.vessel, b.vessel);
     case "location": return compareText(`${a.region} ${a.post}`, `${b.region} ${b.post}`);
@@ -127,6 +132,7 @@ function emptyDraft(_vessels: string[], regions: ServiceRegion[]): ScheduleDraft
     nightTsts: [emptyContact("night")],
     cboSupports: [emptyContact("cbo")],
     programs: [defaultProgram("Diurno"), defaultProgram("Noturno")],
+    expenses: [],
   };
 }
 
@@ -163,7 +169,7 @@ function buildScheduleText(records: ScheduleRecord[]) {
           const time = program?.timeRange.match(/\d{1,2}:\d{2}/)?.[0] ?? SHIFT_DEFAULT_TIME[shift];
           lines.push(`${shift} - ${dateLabel} - ${time}`);
           tsts.forEach((tst, index) => {
-            lines.push(`${index + 1} – TST Sealab – ${formatPerson(tst)}${tst.inTraining ? " (em treinamento)" : ""}`);
+            lines.push(`${index + 1} – TST Sealab – ${formatPerson(tst)}${tst.inTraining ? " (em treinamento)" : ""}${tst.cancelled ? " (CANCELADO)" : ""}`);
           });
           lines.push("");
         });
@@ -222,7 +228,7 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
     const term = normalizeText(query.trim());
     return records.filter((record) => {
       if (!!record.archived !== showArchived) return false;
-      if (filters.status !== "Todos" && record.status !== filters.status) return false;
+      if (filters.status !== "Todos" && effectiveStatus(record) !== filters.status) return false;
       if (filters.vessel !== "Todas" && record.vessel !== filters.vessel) return false;
       if (filters.serviceType !== "Todos" && record.serviceType !== filters.serviceType) return false;
       if (filters.from && (record.endDate && record.endDate > record.scheduledAt.slice(0, 10) ? record.endDate : record.scheduledAt.slice(0, 10)) < filters.from) return false;
@@ -232,7 +238,7 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
         record.osNumber,
         record.vessel,
         record.serviceType,
-        record.status,
+        effectiveStatus(record),
         record.region,
         record.post,
         formatDateTime(record.scheduledAt),
@@ -309,9 +315,9 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
   }
 
   function exportSchedule() {
-    const exportable = filters.status === "Cancelado"
+    const exportable = filters.status.startsWith("Cancelado")
       ? sortedRecords
-      : sortedRecords.filter((record) => record.status !== "Cancelado");
+      : sortedRecords.filter((record) => !["Cancelado", "Cancelado total"].includes(effectiveStatus(record)));
     const blob = new Blob([buildScheduleText(exportable)], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -347,7 +353,7 @@ export function Schedule({ user, settings, records, onCreate, onUpdate, onArchiv
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar OS, embarcação, TST, suporte ou horário" />
         </label>
         <div className="schedule-filter-controls">
-          <label><span><SlidersHorizontal size={13} /> Status</span><select value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value as ScheduleFilters["status"] }))}><option>Todos</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+          <label><span><SlidersHorizontal size={13} /> Status</span><select value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value as ScheduleFilters["status"] }))}><option>Todos</option>{[...statuses, "Cancelado parcial", "Cancelado total"].map((status) => <option key={status}>{status}</option>)}</select></label>
           <label><span>Embarcação</span><select value={filters.vessel} onChange={(event) => setFilters((current) => ({ ...current, vessel: event.target.value }))}><option>Todas</option>{settings.vessels.map((vessel) => <option key={vessel}>{vessel}</option>)}</select></label>
           <label><span>Tipo</span><select value={filters.serviceType} onChange={(event) => setFilters((current) => ({ ...current, serviceType: event.target.value as ScheduleFilters["serviceType"] }))}><option>Todos</option>{serviceTypes.map((serviceType) => <option key={serviceType}>{serviceType}</option>)}</select></label>
           <label><span>De</span><input type="date" value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
@@ -503,8 +509,8 @@ function ScheduleTableRow({
   onStatusChange: (status: ScheduleStatus) => void;
 }) {
   return (
-    <tr className={`schedule-table-row ${record.status === "Cancelado" ? "schedule-table-row-cancelado" : ""}`}>
-      <td><span className={`schedule-status ${statusClass(record.status)}`}>{record.archived ? "Arquivado" : record.status}</span></td>
+    <tr className={`schedule-table-row ${["Cancelado", "Cancelado total"].includes(effectiveStatus(record)) ? "schedule-table-row-cancelado" : ""}`}>
+      <td><span className={`schedule-status ${statusClass(effectiveStatus(record))}`}>{record.archived ? "Arquivado" : effectiveStatus(record)}</span></td>
       <td className="schedule-table-os">{record.osNumber}</td>
       <td>{record.vessel}</td>
       <td>{record.region}{record.post ? ` - ${record.post}` : ""}</td>
@@ -559,6 +565,7 @@ function ScheduleDetailsModal({
           <div>
             <span className="eyebrow">DETALHES DO ATENDIMENTO</span>
             <h2>{record.osNumber}</h2>
+            <span className={`schedule-status ${statusClass(effectiveStatus(record))}`}>{effectiveStatus(record)}</span>
           </div>
           <button className="icon-button" onClick={onClose}><X size={20} /></button>
         </div>
@@ -575,6 +582,7 @@ function ScheduleDetailsModal({
           <PeopleBlock title="TSTs noturnos" people={record.nightTsts} tone="night" />
           <PeopleBlock title="Suporte da CBO" people={record.cboSupports} tone="support" />
         </div>
+        {showHistory && <ExpensesBlock expenses={record.expenses} />}
         {showHistory && <ScheduleHistory history={record.changeHistory ?? []} />}
         <div className="form-actions">
           {canManage && !record.archived && <button className="button button-primary" onClick={onEdit}><Pencil size={17} /> Editar</button>}
@@ -710,15 +718,28 @@ export function DetailItem({ icon: Icon, label, value }: { icon: typeof Ship; la
   return <div className="schedule-detail-item"><Icon size={15} /><span>{label}</span><strong>{value || "Não informado"}</strong></div>;
 }
 
+export function ExpensesBlock({ expenses }: { expenses?: ScheduleExpense[] }) {
+  return (
+    <section className="schedule-expenses">
+      <h3>Despesas</h3>
+      {(expenses ?? []).map((expense) => (
+        <div key={expense.id}><span>{expense.description}</span><strong>{formatMoney(expense.value)}</strong></div>
+      ))}
+      {!expenses?.length && <p>Nenhuma despesa informada.</p>}
+      <div className="schedule-expenses-total"><span>Total</span><strong>{formatMoney(expensesTotal(expenses))}</strong></div>
+    </section>
+  );
+}
+
 export function PeopleBlock({ title, people, tone }: { title: string; people: ScheduleContact[]; tone: "day" | "night" | "support" }) {
   return (
     <section className={`schedule-people-block ${tone}`}>
       <h3>{title}</h3>
       {people.length ? people.map((person) => (
-        <div key={person.id}>
+        <div key={person.id} className={person.cancelled ? "person-cancelled" : undefined}>
           <UserRound size={15} />
           <span>
-            <strong>{person.name}{person.inTraining ? " · Em treinamento" : ""}</strong>
+            <strong>{person.name}{person.inTraining ? " · Em treinamento" : ""}{person.cancelled ? " · Cancelado" : ""}</strong>
             {person.contact && <small><Phone size={12} /> {person.contact}</small>}
           </span>
         </div>
@@ -757,6 +778,7 @@ export function ScheduleFormModal({
   function updateContact(key: "dayTsts" | "nightTsts" | "cboSupports", id: string, patch: Partial<ScheduleContact>) {
     const nextPatch = { ...patch };
     if (patch.name !== undefined) {
+      nextPatch.cancelled = false;
       if (key === "cboSupports") {
         const typed = normalizeText(patch.name.trim());
         const known = typed ? settings.cboSupports.find((item) => normalizeText(item.name) === typed) : undefined;
@@ -770,10 +792,14 @@ export function ScheduleFormModal({
     });
   }
 
+  function updateExpense(id: string, patch: Partial<ScheduleExpense>) {
+    patchDraft({ expenses: (draft.expenses ?? []).map((expense) => (expense.id === id ? { ...expense, ...patch } : expense)) });
+  }
+
   function removeContact(key: "dayTsts" | "nightTsts" | "cboSupports", id: string) {
     const list = draft[key];
     patchDraft({
-      [key]: list.length === 1 ? [{ ...list[0], name: "", contact: "" }] : list.filter((contact) => contact.id !== id),
+      [key]: list.length === 1 ? [{ ...list[0], name: "", contact: "", cancelled: false }] : list.filter((contact) => contact.id !== id),
     });
   }
 
@@ -843,6 +869,17 @@ export function ScheduleFormModal({
               <textarea value={observation} onChange={(event) => onObservationChange(event.target.value)} placeholder="Explique se houve edição, exclusão ou troca de TST e o motivo da alteração." />
             </label>
           )}
+          <div className="schedule-contact-group">
+            <div><strong>Despesas</strong><button type="button" className="text-link" onClick={() => patchDraft({ expenses: [...(draft.expenses ?? []), emptyExpense()] })}><Plus size={14} /> Adicionar</button></div>
+            {(draft.expenses ?? []).map((expense) => (
+              <div className="schedule-expense-row" key={expense.id}>
+                <input value={expense.description} onChange={(event) => updateExpense(expense.id, { description: event.target.value })} placeholder="Descrição da despesa" />
+                <input inputMode="numeric" value={expense.value ? formatMoney(expense.value) : ""} onChange={(event) => updateExpense(expense.id, { value: Number(event.target.value.replace(/\D/g, "").slice(0, 11)) / 100 })} placeholder="R$ 0,00" />
+                <button type="button" onClick={() => patchDraft({ expenses: (draft.expenses ?? []).filter((item) => item.id !== expense.id) })} aria-label="Remover despesa"><Trash2 size={15} /></button>
+              </div>
+            ))}
+            <p className="schedule-expenses-form-total">Total: <strong>{formatMoney(expensesTotal(draft.expenses))}</strong></p>
+          </div>
           <div className="schedule-program-card">
             <strong>Programação de atendimento</strong>
             {(["Diurno", "Noturno"] as const).map((shift) => {
@@ -901,10 +938,16 @@ function ContactGroup({
           )}
           <input value={contact.contact} onChange={(event) => onChange(contact.id, { contact: normalizePhone(event.target.value) })} placeholder={showTraining ? "(21) 99999-9999 (opcional)" : "(21) 99999-9999"} />
           {showTraining && (
-            <label className="schedule-training-checkbox">
-              <input type="checkbox" checked={!!contact.inTraining} onChange={(event) => onChange(contact.id, { inTraining: event.target.checked })} />
-              <span>TST em Treinamento</span>
-            </label>
+            <div className="schedule-contact-flags">
+              <label className="schedule-training-checkbox">
+                <input type="checkbox" checked={!!contact.inTraining} onChange={(event) => onChange(contact.id, { inTraining: event.target.checked })} />
+                <span>TST em Treinamento</span>
+              </label>
+              <label className="schedule-training-checkbox">
+                <input type="checkbox" checked={!!contact.cancelled} disabled={!contact.name} onChange={(event) => onChange(contact.id, { cancelled: event.target.checked })} />
+                <span>TST cancelado</span>
+              </label>
+            </div>
           )}
           <button type="button" onClick={() => onRemove(contact.id)} aria-label={`Remover ${contact.name || title}`}><Trash2 size={15} /></button>
         </div>

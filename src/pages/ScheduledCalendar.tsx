@@ -1,10 +1,11 @@
 import { Anchor, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, Pencil, Ship, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import type { AuthUser, ScheduleRecord, SystemSettings } from "../types";
-import { DetailItem, PeopleBlock, ScheduleFormModal } from "./Schedule";
+import { DetailItem, ExpensesBlock, PeopleBlock, ScheduleFormModal } from "./Schedule";
 import {
   buildScheduleToSave,
   cloneDraft,
+  effectiveStatus,
   formatDateTime,
   formatPeriod,
   recordDays,
@@ -198,6 +199,8 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
           <span className="schedule-status schedule-status-em-andamento">Em andamento</span>
           <span className="schedule-status schedule-status-concluido">Concluído</span>
           <span className="schedule-status schedule-status-cancelado">Cancelado</span>
+          <span className="schedule-status schedule-status-cancelado-parcial">Cancelado parcial</span>
+          <span className="schedule-status schedule-status-cancelado-total">Cancelado total</span>
           <span className="sched-cal-legend-note">Sem TST = TSTs ainda não definidos</span>
         </div>
         <div className="sched-cal-grid">
@@ -217,7 +220,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
                 {items.slice(0, MAX_CHIPS).map((record) => (
                   <span
                     key={record.id}
-                    className={`sched-chip ${statusClass(record.status)} ${hasNoTst(record) ? "sched-chip-notst" : ""}`}
+                    className={`sched-chip ${statusClass(effectiveStatus(record))} ${hasNoTst(record) ? "sched-chip-notst" : ""}`}
                     title={`${record.vessel} · ${record.osNumber}${isMultiDay(record) ? ` · ${formatPeriod(record)}` : ""}${hasNoTst(record) ? " · sem TST" : ""}`}
                   >
                     {chipLabel(record, date)}
@@ -250,7 +253,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
                         : `TSTs: ${[...record.dayTsts, ...record.nightTsts].map((person) => person.name).join(", ") || "—"}`}
                     </small>
                   </div>
-                  <span className={`schedule-status ${statusClass(record.status)}`}>{record.status}</span>
+                  <span className={`schedule-status ${statusClass(effectiveStatus(record))}`}>{effectiveStatus(record)}</span>
                 </button>
               ))}
               {!dayRecords.length && <div className="schedule-empty">Nenhum atendimento programado para este dia.</div>}
@@ -269,6 +272,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
               <div>
                 <span className="eyebrow">DETALHES DO ATENDIMENTO</span>
                 <h2>{openRecord.osNumber}</h2>
+                <span className={`schedule-status ${statusClass(effectiveStatus(openRecord))}`}>{effectiveStatus(openRecord)}</span>
               </div>
               <button className="icon-button" type="button" onClick={() => setSelectedRecord(null)}><X size={20} /></button>
             </div>
@@ -285,6 +289,7 @@ export function ScheduledCalendar({ user, settings, records, onUpdate }: Schedul
               <PeopleBlock title="TSTs noturnos" people={openRecord.nightTsts} tone="night" />
               <PeopleBlock title="Suporte da CBO" people={openRecord.cboSupports} tone="support" />
             </div>
+            {canEdit && <ExpensesBlock expenses={openRecord.expenses} />}
             <div className="form-actions">
               {canEdit && (
                 <button className="button button-primary" type="button" onClick={() => openEdit(openRecord)}>

@@ -2,9 +2,10 @@ import { phonePattern } from "./phone";
 import type {
   ScheduleChangeLog,
   ScheduleContact,
+  ScheduleDisplayStatus,
+  ScheduleExpense,
   ScheduleProgramTurn,
   ScheduleRecord,
-  ScheduleStatus,
 } from "../types";
 
 function createClientId(prefix: string) {
@@ -16,6 +17,27 @@ function createClientId(prefix: string) {
 
 export function emptyContact(prefix: string): ScheduleContact {
   return { id: createClientId(prefix), name: "", contact: "", inTraining: false };
+}
+
+export function emptyExpense(): ScheduleExpense {
+  return { id: createClientId("exp"), description: "", value: 0 };
+}
+
+export function formatMoney(value: number) {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+}
+
+export function expensesTotal(expenses: ScheduleExpense[] | undefined) {
+  return (expenses ?? []).reduce((sum, expense) => sum + Math.round((expense.value || 0) * 100), 0) / 100;
+}
+
+// Cancelled TSTs turn the atendimento into "Cancelado parcial" (some) or "Cancelado total" (all).
+export function effectiveStatus(record: Pick<ScheduleRecord, "status" | "dayTsts" | "nightTsts">): ScheduleDisplayStatus {
+  if (record.status === "Cancelado") return record.status;
+  const tsts = [...record.dayTsts, ...record.nightTsts].filter((tst) => tst.name);
+  const cancelled = tsts.filter((tst) => tst.cancelled).length;
+  if (!cancelled) return record.status;
+  return cancelled === tsts.length ? "Cancelado total" : "Cancelado parcial";
 }
 
 export type ScheduleDraft = Omit<ScheduleRecord, "id" | "createdAt" | "createdBy">;
@@ -42,6 +64,7 @@ export function cloneDraft(record: ScheduleRecord): ScheduleDraft {
     nightTsts: record.nightTsts.length ? record.nightTsts.map((item) => ({ ...item })) : [emptyContact("night")],
     cboSupports: record.cboSupports.length ? record.cboSupports.map((item) => ({ ...item })) : [emptyContact("cbo")],
     programs: record.programs.map((item) => ({ ...item })),
+    expenses: (record.expenses ?? []).map((item) => ({ ...item })),
   };
 }
 
@@ -84,7 +107,7 @@ export function normalizeText(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-export function statusClass(status: ScheduleStatus) {
+export function statusClass(status: ScheduleDisplayStatus) {
   return `schedule-status-${normalizeText(status).replace(/\s+/g, "-")}`;
 }
 
@@ -102,19 +125,24 @@ function scheduleSnapshot(record: ScheduleRecord) {
     nightTsts: record.nightTsts.map((item) => ({ ...item })),
     cboSupports: record.cboSupports.map((item) => ({ ...item })),
     programs: record.programs.map((item) => ({ ...item })),
+    expenses: (record.expenses ?? []).map((item) => ({ ...item })),
   };
 }
 
 function listNames(list: ScheduleContact[]) {
-  return list.map((person) => person.name).filter(Boolean).join(", ") || "nenhum";
+  return list.filter((person) => person.name).map((person) => person.cancelled ? `${person.name} (cancelado)` : person.name).join(", ") || "nenhum";
 }
 
 function peopleSignature(list: ScheduleContact[]) {
-  return list.map((person) => `${person.name}|${person.contact}`).sort().join(";");
+  return list.map((person) => `${person.name}|${person.contact}|${!!person.cancelled}`).sort().join(";");
 }
 
 function programsSignature(list: ScheduleProgramTurn[]) {
   return list.map((program) => `${program.shift}|${program.timeRange}`).sort().join(";");
+}
+
+function expensesSignature(list: ScheduleExpense[] | undefined) {
+  return (list ?? []).map((expense) => `${expense.description}|${expense.value}`).join(";");
 }
 
 function summarizePeopleChange(label: string, before: ScheduleContact[], after: ScheduleContact[]) {
@@ -136,6 +164,7 @@ function summarizeScheduleChanges(before: ScheduleRecord, after: ScheduleRecord)
     summarizePeopleChange("TSTs noturnos", before.nightTsts, after.nightTsts),
     summarizePeopleChange("Suporte CBO", before.cboSupports, after.cboSupports),
     programsSignature(before.programs) !== programsSignature(after.programs) ? "Programação de atendimento alterada." : "",
+    expensesSignature(before.expenses) !== expensesSignature(after.expenses) ? `Despesas alteradas: total antes ${formatMoney(expensesTotal(before.expenses))}; depois ${formatMoney(expensesTotal(after.expenses))}.` : "",
   ].filter(Boolean);
   return changes.join(" ") || "Registro salvo sem diferença detectável nos campos principais.";
 }
@@ -166,6 +195,12 @@ function validContacts(list: ScheduleContact[]) {
     .filter((contact) => contact.name || contact.contact);
 }
 
+function filledExpenses(list: ScheduleExpense[] | undefined) {
+  return (list ?? [])
+    .map((expense) => ({ ...expense, description: expense.description.trim() }))
+    .filter((expense) => expense.description || expense.value);
+}
+
 // Builds the record to persist (new or edited), including the change-history entry.
 export function buildScheduleToSave(
   editing: ScheduleRecord | null,
@@ -180,6 +215,7 @@ export function buildScheduleToSave(
     cboSupports: validContacts(draft.cboSupports),
     programs: draft.programs.filter((program) => program.timeRange.trim()),
     osNumber: draft.osNumber.trim(),
+    expenses: filledExpenses(draft.expenses),
     endDate: draft.endDate || undefined,
   };
   if (editing) {
@@ -217,6 +253,9 @@ export function validateDraft(draft: ScheduleDraft) {
   }
   if (draft.endDate && draft.endDate < draft.scheduledAt.slice(0, 10)) {
     return "A data final não pode ser anterior à data inicial do atendimento.";
+  }
+  if (filledExpenses(draft.expenses).some((expense) => !expense.description || !(expense.value > 0))) {
+    return "Cada despesa precisa de descrição e valor maior que zero.";
   }
   const invalidTst = [...dayTsts, ...nightTsts]
     .find((contact) => !contact.name || (contact.contact && !phonePattern.test(contact.contact)));

@@ -4,6 +4,7 @@ export type Activity = "Area" | "ADM" | "Não informado";
 export type RecordStatus = "Registrado" | "Solicitacao enviada" | "Corrigido";
 export type RequestStatus = "Pendente" | "Aprovada" | "Rejeitada";
 export type ScheduleStatus = "Programado" | "Em andamento" | "Concluído" | "Cancelado";
+export type ScheduleDisplayStatus = ScheduleStatus | "Cancelado parcial" | "Cancelado total";
 export type ScheduleServiceType = "Operacional" | "DOC&CON" | "Base";
 
 export interface AuthUser {
@@ -96,6 +97,13 @@ export interface ScheduleContact {
   name: string;
   contact: string;
   inTraining?: boolean;
+  cancelled?: boolean;
+}
+
+export interface ScheduleExpense {
+  id: string;
+  description: string;
+  value: number;
 }
 
 export interface ScheduleProgramTurn {
@@ -116,6 +124,7 @@ export interface ScheduleChangeSnapshot {
   nightTsts: ScheduleContact[];
   cboSupports: ScheduleContact[];
   programs: ScheduleProgramTurn[];
+  expenses?: ScheduleExpense[];
 }
 
 export interface ScheduleChangeLog {
@@ -143,6 +152,7 @@ export interface ScheduleRecord {
   nightTsts: ScheduleContact[];
   cboSupports: ScheduleContact[];
   programs: ScheduleProgramTurn[];
+  expenses?: ScheduleExpense[];
   createdAt: string;
   createdBy: string;
   archived?: boolean;

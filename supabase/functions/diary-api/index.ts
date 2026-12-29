@@ -161,6 +161,7 @@ interface ScheduleInput {
   nightTsts?: ScheduleContactInput[];
   cboSupports?: ScheduleContactInput[];
   programs?: ScheduleProgramInput[];
+  expenses?: { description?: string; value?: number }[];
 }
 
 function scheduleSnapshot(record: ScheduleInput) {
@@ -177,6 +178,7 @@ function scheduleSnapshot(record: ScheduleInput) {
     nightTsts: record.nightTsts ?? [],
     cboSupports: record.cboSupports ?? [],
     programs: record.programs ?? [],
+    expenses: record.expenses ?? [],
   };
 }
 
@@ -427,6 +429,14 @@ function isValidScheduleRecord(record: ScheduleInput | null | undefined) {
   if (record.endDate !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(record.endDate) || record.endDate < record.scheduledAt.slice(0, 10))) {
     return false;
   }
+  if (
+    record.expenses !== undefined &&
+    (!Array.isArray(record.expenses) || record.expenses.some((expense) =>
+      !expense?.description?.trim() || !Number.isFinite(expense.value) || (expense.value ?? 0) <= 0
+    ))
+  ) {
+    return false;
+  }
   // TSTs can be defined later, so an atendimento may be saved without any.
   return isValidTstList(record.dayTsts ?? []) &&
     isValidTstList(record.nightTsts ?? []) &&
@@ -439,6 +449,7 @@ function sanitizeScheduleForTst(payload: Record<string, unknown>) {
     Array.isArray(list) ? list.map((person) => ({ ...person, contact: "" })) : [];
   const rest = { ...payload };
   delete rest.changeHistory;
+  delete rest.expenses;
   return {
     ...rest,
     dayTsts: withoutPhones(payload.dayTsts),
